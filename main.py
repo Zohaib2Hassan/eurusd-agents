@@ -50,8 +50,11 @@ def cycle(cfg, market, llm, interactive=True) -> dict:
         reports["news"] = news_future.result()
 
     decision = Orchestrator(cfg, llm).decide(reports)
-    risk = RiskAgent(cfg, market).review(decision, reports)
-    result = Executor(cfg, market).execute(risk["order"], interactive) if risk["approved"] else {"status": "no_trade"}
+    risk_agent = RiskAgent(cfg, market)
+    risk = risk_agent.review(decision, reports)
+    result = Executor(cfg, market).execute(
+        risk["order"], interactive, recheck=lambda: risk_agent.review(decision, reports)
+    ) if risk["approved"] else {"status": "no_trade"}
 
     print_report(market, reports, decision, risk, result)
     entry = {"time": datetime.now(timezone.utc).isoformat(), "mode": cfg.get("mode"), "mock": market.mock,

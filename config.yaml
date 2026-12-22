@@ -55,7 +55,7 @@ news:
 # --- Risk rules (enforced in code, AI cannot override) --------
 risk:
   risk_per_trade_pct: 0.5       # % of balance risked per trade
-  max_daily_loss_pct: 2.0       # stop trading for the day after this loss
+  max_daily_loss_pct: 2.0       # stop trading for the day (UTC) after this loss, open losses included
   max_open_positions: 1
   max_spread_points: 20         # 20 points = 2.0 pips on 5-digit brokers
   atr_sl_multiplier: 1.5        # stop loss = ATR * this
@@ -64,6 +64,8 @@ risk:
   min_lot: 0.01
   max_risk_pct_min_lot: 2.0     # small accounts: allow 0.01 lot if its risk is <= this % of balance
   max_lot: 1.0
+  approval_timeout_seconds: 300   # an order you approve later than this is blocked
+  max_approval_drift_points: 20   # blocked if price moved more than this while you decided
 
 # --- Your formulas (quant agent) -------------------------------
 # Each rule votes +1 (buy), -1 (sell) or 0. Edit or add rules in agents/quant_agent.py

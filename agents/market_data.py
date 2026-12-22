@@ -7,7 +7,7 @@ If MT5 isn't available and use_mock_if_unavailable is true, synthetic data is us
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -24,6 +24,17 @@ TF_NAMES = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"]
 
 class SymbolLockError(Exception):
     pass
+
+
+class MarketDataError(RuntimeError):
+    """MT5 returned an error instead of data. Never treat this as 'no positions' or 'no losses'."""
+
+
+def _need(value, what: str):
+    """MT5 calls return None on error (an empty result is an empty tuple)."""
+    if value is None:
+        raise MarketDataError(f"MT5 {what} failed: {mt5.last_error()}")
+    return value
 
 
 class Market:
@@ -100,15 +111,15 @@ class Market:
         self._check(symbol)
         if self.mock:
             return {"bid": 1.08500, "ask": 1.08508, "spread_points": 8}
-        t = mt5.symbol_info_tick(self.symbol)
-        info = mt5.symbol_info(self.symbol)
+        t = _need(mt5.symbol_info_tick(self.symbol), "tick")
+        info = _need(mt5.symbol_info(self.symbol), "symbol info")
         return {"bid": t.bid, "ask": t.ask, "spread_points": int(round((t.ask - t.bid) / info.point))}
 
     def symbol_info(self) -> dict:
         if self.mock:
             return {"point": 0.00001, "digits": 5, "tick_value": 1.0, "tick_size": 0.00001,
                     "volume_min": 0.01, "volume_max": 100.0, "volume_step": 0.01, "stops_level": 0}
-        i = mt5.symbol_info(self.symbol)
+        i = _need(mt5.symbol_info(self.symbol), "symbol info")
         return {"point": i.point, "digits": i.digits, "tick_value": i.trade_tick_value,
                 "tick_size": i.trade_tick_size, "volume_min": i.volume_min, "volume_max": i.volume_max,
                 "volume_step": i.volume_step, "stops_level": i.trade_stops_level}
@@ -116,31 +127,37 @@ class Market:
     def account(self) -> dict:
         if self.mock:
             return {"balance": 10000.0, "equity": 10000.0, "currency": "USD", "type": "MOCK", "server": "mock"}
-        a = mt5.account_info()
+        a = _need(mt5.account_info(), "account info")
         return {"balance": a.balance, "equity": a.equity, "currency": a.currency,
                 "type": self.account_type(), "server": a.server, "login": a.login}
 
     def account_type(self) -> str:
         if self.mock:
             return "MOCK"
-        m = mt5.account_info().trade_mode
+        a = mt5.account_info()
+        if a is None:
+            return "UNKNOWN"   # never matches demo/live, so orders stay blocked
         return {mt5.ACCOUNT_TRADE_MODE_DEMO: "DEMO", mt5.ACCOUNT_TRADE_MODE_CONTEST: "CONTEST",
-                mt5.ACCOUNT_TRADE_MODE_REAL: "REAL"}.get(m, "UNKNOWN")
+                mt5.ACCOUNT_TRADE_MODE_REAL: "REAL"}.get(a.trade_mode, "UNKNOWN")
 
     def positions(self) -> list[dict]:
         if self.mock:
             return []
-        ps = mt5.positions_get(symbol=self.symbol) or []
+        ps = _need(mt5.positions_get(symbol=self.symbol), "positions query")
         return [{"ticket": p.ticket, "type": "buy" if p.type == 0 else "sell", "volume": p.volume,
-                 "price": p.price_open, "sl": p.sl, "tp": p.tp, "profit": p.profit, "magic": p.magic} for p in ps]
+                 "price": p.price_open, "sl": p.sl, "tp": p.tp, "profit": p.profit, "swap": p.swap, "magic": p.magic} for p in ps]
 
-    def today_closed_pnl(self) -> float:
+    def today_closed_pnl(self, now: datetime | None = None) -> float:
+        """Realised P&L since 00:00 UTC. MT5 stamps deals in broker SERVER time, so shift the window."""
         if self.mock:
             return 0.0
-        now = datetime.now(timezone.utc)
-        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        deals = mt5.history_deals_get(start, now) or []
-        return float(sum(d.profit + d.commission + d.swap for d in deals if d.symbol == self.symbol))
+        now = now or datetime.now(timezone.utc)
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0) + self.server_offset
+        # deals cannot be in the future, so a late end is safe even if the offset is wrong
+        end = now + self.server_offset + timedelta(days=1)
+        deals = _need(mt5.history_deals_get(start, end), "deal history query")
+        return float(sum(d.profit + d.commission + d.swap + getattr(d, "fee", 0.0)
+                         for d in deals if d.symbol == self.symbol))
 
 
 def _mock_rates(timeframe: str, bars: int) -> pd.DataFrame:

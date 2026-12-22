@@ -26,7 +26,11 @@ H4 + H1       5 rule votes    blackout
 - `mode: dry_run` - analyses and logs, never sends orders
 - `mode: demo` - sends orders only if the MT5 account is a **DEMO** account
 - `mode: live` - needs `allow_live: true` too. Don't, until it has proven itself on demo for weeks.
-- `require_approval: true` - you must type `y` for every order
+- `require_approval: true` - you must type `y` for every order. All risk checks run again after `y`; the order is
+  blocked if you took over 5 minutes, price moved more than 2 pips, or any check now fails
+- If a check cannot be done (calendar down, MT5 error), the trade is vetoed. With `news.enabled: false` there is no blackout.
+- The daily loss limit counts closed and open EURUSD losses since 00:00 UTC
+- Test the safety rules (no MT5 needed): `python tests\test_safety.py`
 - Indicators are calculated in Python, not by the AI.
 
 ## Setup (Windows)
