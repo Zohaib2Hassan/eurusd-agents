@@ -36,7 +36,7 @@ llm:
   provider: none
   model: ""               # e.g. claude-sonnet-4-5, gpt-5-mini, llama3.1 (empty = provider default)
   base_url: ""            # for ollama/lemonade, e.g. http://localhost:11434/v1
-  temperature: 0.2
+  temperature: 0.2        # local models only (ollama, lemonade); Claude and GPT-5 do not accept it
 
 # --- News agent ------------------------------------------------
 news:

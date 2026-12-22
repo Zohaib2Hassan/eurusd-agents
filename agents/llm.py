@@ -21,6 +21,8 @@ DEFAULTS = {
     "ollama": ("llama3.1", "http://localhost:11434/v1"),
     "lemonade": ("Qwen3-8B-GGUF", "http://localhost:8000/api/v1"),
 }
+# Current Claude and GPT-5 models think before answering, and that counts against the token limit.
+THINKING_ROOM = 8000
 
 
 class LLM:
@@ -49,16 +51,24 @@ class LLM:
         r = requests.post(f"{self.base}/messages", timeout=90, headers={
             "x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01",
             "content-type": "application/json"},
-            json={"model": self.model, "max_tokens": max_tokens, "temperature": self.temp,
+            # no temperature: current Claude models reject it with a 400
+            json={"model": self.model, "max_tokens": max_tokens + THINKING_ROOM,
                   "system": system, "messages": [{"role": "user", "content": user}]})
         r.raise_for_status()
-        return "".join(b.get("text", "") for b in r.json()["content"])
+        reply = r.json()
+        text = "".join(b.get("text", "") for b in reply["content"])
+        if not text:
+            raise RuntimeError(f"no answer text (stop_reason: {reply.get('stop_reason')})")
+        return text
 
     def _openai_compat(self, system, user, max_tokens):
         key = os.environ.get("OPENAI_API_KEY", "local") if self.provider == "openai" else "local"
+        # OpenAI's GPT-5 models reject max_tokens and a custom temperature; local servers expect both
+        limits = {"max_completion_tokens": max_tokens + THINKING_ROOM} if self.provider == "openai" \
+            else {"temperature": self.temp, "max_tokens": max_tokens}
         r = requests.post(f"{self.base}/chat/completions", timeout=180,
                           headers={"Authorization": f"Bearer {key}"},
-                          json={"model": self.model, "temperature": self.temp, "max_tokens": max_tokens,
+                          json={"model": self.model, **limits,
                                 "messages": [{"role": "system", "content": system},
                                              {"role": "user", "content": user}]})
         r.raise_for_status()

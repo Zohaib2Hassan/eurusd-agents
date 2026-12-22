@@ -36,18 +36,23 @@ class Orchestrator:
             "Analyst reports:\n" + json.dumps(brief, indent=1) +
             f"\nRule-based combined score: {score:+.3f} (threshold +/-{THRESHOLD}).\n"
             'Return JSON: {"action": "buy|sell|hold", "confidence": number 0..1, "reason": "max 3 sentences"}')
-        if ai and ai.get("action") in ("buy", "sell", "hold"):
+        if ai:
             decision["ai"] = ai
-            if ai["action"] == "hold" or ai["action"] == action:
-                decision["action"] = ai["action"]
+            ai_action = str(ai.get("action")).strip().lower()
+            if ai_action not in ("buy", "sell", "hold"):
+                decision["action"] = "hold"
+                decision["reason"] = f"AI gave an unclear action ({ai.get('action')!r}) -> HOLD"
+                decision["source"] = "ai-unclear"
+            elif ai_action in ("hold", action):
+                decision["action"] = ai_action
                 try:
-                    decision["confidence"] = round(min(conf, float(ai.get("confidence", conf))) if ai["action"] != "hold" else conf, 2)
+                    decision["confidence"] = round(min(conf, float(ai.get("confidence", conf))) if ai_action != "hold" else conf, 2)
                 except Exception:
                     pass
                 decision["reason"] = ai.get("reason", decision["reason"])
                 decision["source"] = "ai+rules"
             else:
                 decision["action"] = "hold"
-                decision["reason"] = f"AI wanted {ai['action']} but evidence score says {action}: conflict -> HOLD"
+                decision["reason"] = f"AI wanted {ai_action} but evidence score says {action}: conflict -> HOLD"
                 decision["source"] = "conflict"
         return decision

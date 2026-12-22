@@ -1,4 +1,4 @@
-"""Safety tests for the order path: news -> risk -> approval -> execution.
+"""Safety tests for the order path: news / AI / quant -> risk -> approval -> execution.
 
 Uses a fake MT5 terminal, so it runs anywhere and can never reach a broker.
 Rule under test: when a check cannot be done, the trade is refused.
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import builtins
 import logging
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,10 +18,13 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import agents.execution as execution
+import agents.llm as llm
 import agents.market_data as market_data
 import agents.news_agent as news_agent
 from agents.execution import Executor
 from agents.news_agent import NewsAgent
+from agents.orchestrator import Orchestrator
+from agents.quant_agent import QuantAgent
 from agents.risk_agent import RiskAgent
 
 logging.disable(logging.CRITICAL)
@@ -32,7 +36,7 @@ class FakeMT5:
     ACCOUNT_TRADE_MODE_DEMO, ACCOUNT_TRADE_MODE_CONTEST, ACCOUNT_TRADE_MODE_REAL = 0, 1, 2
     TRADE_ACTION_DEAL, ORDER_TYPE_BUY, ORDER_TYPE_SELL, ORDER_TIME_GTC = 1, 0, 1, 0
     ORDER_FILLING_FOK, ORDER_FILLING_IOC, ORDER_FILLING_RETURN = 0, 1, 2
-    TRADE_RETCODE_DONE, TRADE_RETCODE_INVALID_FILL = 10009, 10030
+    TRADE_RETCODE_DONE, TRADE_RETCODE_DONE_PARTIAL, TRADE_RETCODE_INVALID_FILL = 10009, 10010, 10030
 
     def __init__(self):
         self.bid, self.spread, self.trade_mode = 1.08500, 0.00008, 0
@@ -305,6 +309,98 @@ def test_dry_run_never_sends():
     cfg["mode"] = "dry_run"
     _, res = approve(cfg, mk)
     assert res["status"] == "dry_run" and not fake.sent
+
+
+# ---------------------------------------------------------------- 5. order results
+def test_partial_fill_reported_with_real_volume():
+    cfg, fake, mk = setup()
+    fake.order_send = lambda req: NS(retcode=10010, order=7, price=req["price"], volume=0.1, comment="partial")
+    _, res = approve(cfg, mk)
+    assert res["status"] == "partially_filled" and res["volume"] == 0.1 and res["ticket"] == 7, res
+
+
+def test_order_not_resent_when_result_is_unknown():
+    cfg, fake, mk = setup()
+    fake.order_send = lambda req: fake.sent.append(dict(req))   # returns None: outcome unknown
+    _, res = approve(cfg, mk)
+    assert len(fake.sent) == 1 and res["status"] == "failed", res
+
+
+def test_unsupported_filling_mode_tries_the_next_one():
+    cfg, fake, mk = setup()
+    ok = fake.order_send
+    fake.order_send = lambda req: ok(req) if req["type_filling"] == fake.ORDER_FILLING_FOK else NS(
+        retcode=fake.TRADE_RETCODE_INVALID_FILL, comment="")
+    _, res = approve(cfg, mk)
+    assert res["status"] == "filled", res
+
+
+# ---------------------------------------------------------------- 6. AI answers
+def decide(ai_action):
+    reps = {k: {"bias": 0.8, "confidence": 0.8, "summary": ""} for k in ("technical", "quant", "news")}
+    ai = NS(ask_json=lambda *a, **k: {"action": ai_action, "confidence": 0.9, "reason": "r"})
+    return Orchestrator({}, ai).decide(reps)["action"]
+
+
+def test_ai_action_is_case_insensitive():
+    assert [decide(a) for a in ("HOLD", " Hold ", "BUY", "buy")] == ["hold", "hold", "buy", "buy"]
+
+
+def test_unclear_ai_action_holds():
+    assert [decide(a) for a in ("no trade", None, 1)] == ["hold"] * 3
+
+
+def ask(provider, reply):
+    """Returns (parsed answer, request body) for one AI call answered with reply."""
+    sent = {}
+
+    def post(url, json=None, **k):
+        sent.update(json)
+        return NS(raise_for_status=lambda: None, json=lambda: reply)
+    real, llm.requests = llm.requests, NS(post=post)
+    os.environ.setdefault("ANTHROPIC_API_KEY", "test")
+    try:
+        return llm.LLM({"llm": {"provider": provider, "temperature": 0.2}}).ask_json("s", "u"), sent
+    finally:
+        llm.requests = real
+
+
+def test_claude_request_has_no_temperature_and_room_to_think():
+    reply = {"stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""},
+                                                    {"type": "text", "text": '{"action": "hold"}'}]}
+    out, sent = ask("anthropic", reply)
+    assert out == {"action": "hold"}
+    assert "temperature" not in sent and sent["max_tokens"] >= 4000, sent
+
+
+def test_openai_request_uses_reasoning_model_parameters():
+    out, sent = ask("openai", {"choices": [{"message": {"content": '{"action": "hold"}'}}]})
+    assert out == {"action": "hold"}
+    assert "temperature" not in sent and "max_tokens" not in sent and sent["max_completion_tokens"] >= 4000, sent
+
+
+def test_local_models_keep_temperature():
+    _, sent = ask("ollama", {"choices": [{"message": {"content": "{}"}}]})
+    assert sent["temperature"] == 0.2 and sent["max_tokens"] == 800, sent
+
+
+# ---------------------------------------------------------------- 7. quant agent
+def test_quant_ignores_the_unfinished_candle():
+    cfg, _, mk = setup()
+    cfg["timeframes"] = {"entry": "H1"}
+    base = market_data._mock_rates("H1", 300)
+    this_hour = pd.Timestamp.now(tz="UTC").floor("h")
+
+    def votes(jump, last_bar):
+        df = base.copy()
+        df.index = pd.date_range(end=last_bar, periods=len(df), freq="h")
+        df.iloc[-1, df.columns.get_loc("close")] += jump
+        df["high"], df["low"] = df[["high", "close"]].max(axis=1), df[["low", "close"]].min(axis=1)
+        mk.rates = lambda *a: df
+        return QuantAgent(cfg, mk).run()["details"]["votes"]
+    done = this_hour - pd.Timedelta(hours=1)
+    assert votes(0.05, done) != votes(-0.05, done)              # a finished candle matters
+    assert votes(0.05, this_hour) == votes(-0.05, this_hour)    # the live one does not
 
 
 if __name__ == "__main__":

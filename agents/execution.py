@@ -97,7 +97,12 @@ class Executor:
             if res is not None and res.retcode == mt5.TRADE_RETCODE_DONE:
                 log.info("ORDER FILLED ticket=%s price=%s", res.order, res.price)
                 return {"status": "filled", "ticket": res.order, "price": res.price, "volume": res.volume}
-            if res is not None and res.retcode != mt5.TRADE_RETCODE_INVALID_FILL:
+            if res is not None and res.retcode == mt5.TRADE_RETCODE_DONE_PARTIAL:
+                log.warning("ORDER PARTLY FILLED ticket=%s %s of %s lots", res.order, res.volume, o["volume"])
+                return {"status": "partially_filled", "ticket": res.order, "price": res.price,
+                        "volume": res.volume, "requested_volume": o["volume"]}
+            # retry only when the broker refused the filling mode; anything else could open a second position
+            if res is None or res.retcode != mt5.TRADE_RETCODE_INVALID_FILL:
                 break
         return {"status": "failed", "retcode": getattr(last, "retcode", None),
                 "comment": getattr(last, "comment", str(mt5.last_error()))}
