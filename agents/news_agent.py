@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
@@ -104,11 +105,12 @@ class NewsAgent:
                               "upcoming": ev_txt, "headlines": heads[:10]}}
         if ai and "bias" in ai:
             try:
-                report["bias"] = round(max(-1, min(1, float(ai["bias"]))), 3)
-                report["confidence"] = round(max(0, min(1, float(ai.get("confidence", 0.4)))), 2)
-            except Exception:
+                b, c = float(ai["bias"]), float(ai.get("confidence", 0.4))
+                if math.isfinite(b) and math.isfinite(c):
+                    report["bias"], report["confidence"] = round(max(-1, min(1, b)), 3), round(max(0, min(1, c)), 2)
+            except (TypeError, ValueError):
                 pass
-            report["summary"] = ai.get("summary", summary)
+            report["summary"] = str(ai.get("summary") or summary)
             report["ai"] = ai
         if not calendar_ok:
             report["summary"] = "CALENDAR UNAVAILABLE - events not checked. " + report["summary"]

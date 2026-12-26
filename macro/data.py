@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -150,17 +151,26 @@ def _download(url: str) -> str:
     return r.text
 
 
+def _save(path: Path, text: str) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)       # never leaves a half-written file
+
+
 def fetch(url: str, key: str, parse, refresh: bool = False):
     """Returns (parsed, retrieved_iso, error). A new download replaces the saved copy only if it parses."""
     body, meta = CACHE / f"{key}.txt", CACHE / f"{key}.json"
-    saved = None
+    saved = old = None
     if body.exists() and meta.exists():
-        info = json.loads(meta.read_text(encoding="utf-8"))
-        if info["url"] == url:
-            saved = info["retrieved"]
-            age_h = (datetime.now(timezone.utc) - datetime.fromisoformat(saved)).total_seconds() / 3600
-            if age_h < TTL_HOURS and not refresh:
-                return parse(body.read_text(encoding="utf-8")), saved, ""
+        try:
+            info = json.loads(meta.read_text(encoding="utf-8"))
+            if info["url"] == url:
+                age_h = (datetime.now(timezone.utc) - datetime.fromisoformat(info["retrieved"])).total_seconds() / 3600
+                old, saved = parse(body.read_text(encoding="utf-8")), info["retrieved"]
+                if age_h < TTL_HOURS and not refresh:
+                    return old, saved, ""
+        except Exception as e:
+            log.warning("saved copy of %s is damaged, downloading again: %s", key, e)
     when, err = _failed.get(url, (0.0, ""))
     if refresh or time.monotonic() - when > RETRY_SECONDS or not err:
         try:
@@ -168,8 +178,8 @@ def fetch(url: str, key: str, parse, refresh: bool = False):
             out = parse(text)
             CACHE.mkdir(parents=True, exist_ok=True)
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            body.write_text(text, encoding="utf-8")
-            meta.write_text(json.dumps({"url": url, "retrieved": now}), encoding="utf-8")
+            _save(body, text)
+            _save(meta, json.dumps({"url": url, "retrieved": now}))
             _failed.pop(url, None)
             return out, now, ""
         except Exception as e:
@@ -177,7 +187,7 @@ def fetch(url: str, key: str, parse, refresh: bool = False):
             _failed[url] = (time.monotonic(), err)
             log.warning("%s unavailable: %s", key, err)
     if saved:
-        return parse(body.read_text(encoding="utf-8")), saved, f"download failed, saved copy from {saved[:10]}"
+        return old, saved, f"download failed, saved copy from {saved[:10]}"
     raise DataError(f"{key}: {err}")
 
 

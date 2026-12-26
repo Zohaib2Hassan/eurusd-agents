@@ -55,7 +55,7 @@ class Orchestrator:
                     decision["confidence"] = round(min(conf, float(ai.get("confidence", conf))) if ai_action != "hold" else conf, 2)
                 except Exception:
                     pass
-                decision["reason"] = ai.get("reason", decision["reason"])
+                decision["reason"] = str(ai.get("reason") or decision["reason"])
                 decision["source"] = "ai+rules"
             else:
                 decision["action"] = "hold"

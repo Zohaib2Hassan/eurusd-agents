@@ -127,6 +127,31 @@ def test_failed_download_uses_marked_copy_and_never_overwrites_it():
             data._failed.clear()
 
 
+def test_damaged_saved_copy_is_downloaded_again():
+    real = data.CACHE, data._download
+    with tempfile.TemporaryDirectory() as tmp:
+        data.CACHE = Path(tmp)
+        data._failed.clear()
+        good = "d,v\n2026-01-01,4\n"
+        try:
+            for name, junk in (("x.txt", ""), ("x.json", '{"url": "http'), ("x.json", "[]")):
+                data._download = lambda url: good
+                data.fetch("http://t", "x", data.parse_csv, refresh=True)
+                (data.CACHE / name).write_text(junk)
+                assert data.fetch("http://t", "x", data.parse_csv)[0].iloc[-1] == 4
+                assert data.fetch("http://t", "x", data.parse_csv)[2] == ""
+                (data.CACHE / name).write_text(junk)             # damaged and offline: a clear error, not a crash
+                data._download = lambda url: "<html>error</html>"
+                try:
+                    data.fetch("http://t", "x", data.parse_csv)
+                    assert False, "must be an error"
+                except data.DataError:
+                    pass
+        finally:
+            data.CACHE, data._download = real
+            data._failed.clear()
+
+
 # ---------------------------------------------------------------- signal
 def test_signal_direction():
     n = 300

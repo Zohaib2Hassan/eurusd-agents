@@ -403,6 +403,48 @@ def test_quant_ignores_the_unfinished_candle():
     assert votes(0.05, this_hour) == votes(-0.05, this_hour)    # the live one does not
 
 
+def test_broken_ai_reply_is_harmless():
+    real = NewsAgent.calendar_strict, NewsAgent.headlines
+    NewsAgent.calendar_strict, NewsAgent.headlines = lambda self: (_ for _ in ()).throw(ValueError("down")), lambda self: []
+    try:
+        def news(reply):
+            return NewsAgent({"news": {}}, None, NS(ask_json=lambda *a, **k: reply)).run()
+        assert "CALENDAR UNAVAILABLE" in news({"bias": 0.1, "summary": None})["summary"]
+        for bad in (float("nan"), float("inf"), "strong", None):
+            assert news({"bias": bad, "confidence": 1, "summary": "s"})["bias"] == 0
+        assert news({"bias": 5, "confidence": 1})["bias"] == 1       # an ordinary number is still limited to 1
+    finally:
+        NewsAgent.calendar_strict, NewsAgent.headlines = real
+    try:
+        llm._parse_json('{"bias": NaN}')
+        assert False, "NaN must be refused"
+    except ValueError:
+        pass
+    reports = {k: {"bias": 0.9, "confidence": 0.9, "summary": ""} for k in ("technical", "quant", "news")}
+    d = Orchestrator({}, NS(ask_json=lambda *a, **k: {"action": "buy", "confidence": 0.9, "reason": None})).decide(reports)
+    assert d["action"] == "buy" and isinstance(d["reason"], str)
+
+
+def test_symbol_spelling_is_kept_for_the_broker():
+    real = market_data.mt5
+    try:
+        for offered, written in (("EURUSDm", "EURUSDm"), ("EURUSD", "eurusd")):
+            fake = FakeMT5()
+            fake.initialize = lambda **k: True
+            fake.symbol_select = lambda s, on, offered=offered: s == offered
+            market_data.mt5 = fake
+            m = market_data.Market({"symbol": written, "mt5": {"server_utc_offset_hours": 0}})
+            assert m.connect() and not m.mock and m.symbol == offered
+            m._check(offered.lower())
+            try:
+                m._check("GBPUSD")
+                assert False, "other symbols must stay blocked"
+            except market_data.SymbolLockError:
+                pass
+    finally:
+        market_data.mt5 = real
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

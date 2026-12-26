@@ -81,7 +81,7 @@ It is also the "technical" analyst inside `main.py`.
 .venv\Scripts\python.exe ta_cli.py           # deep report (also saved to logs\ta\latest_report.md)
 .venv\Scripts\python.exe ta_cli.py --brief   # short read
 .venv\Scripts\python.exe ta_cli.py --json    # structured JSON
-.venv\Scripts\python.exe tests\test_ta.py    # 19 golden / cross-check / safety tests
+.venv\Scripts\python.exe tests\test_ta.py    # 23 golden / cross-check / safety tests
 ```
 Design: `docs/TA_AGENT_DESIGN.md` · Schemas: `docs/ta_schemas.json`
 

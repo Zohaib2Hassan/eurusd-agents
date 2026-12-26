@@ -40,7 +40,7 @@ def _need(value, what: str):
 class Market:
     def __init__(self, cfg: dict):
         self.cfg = cfg
-        self.symbol = cfg["symbol"].upper()
+        self.symbol = cfg["symbol"].strip()     # brokers may use small letters, e.g. EURUSDm
         self.mcfg = cfg.get("mt5", {})
         self.mock = False
         self.connected = False
@@ -48,7 +48,7 @@ class Market:
 
     # ---------- guard ----------
     def _check(self, symbol: str | None):
-        if symbol is not None and symbol.upper() != self.symbol:
+        if symbol is not None and symbol.upper() != self.symbol.upper():
             raise SymbolLockError(f"Blocked: only {self.symbol} is allowed, got {symbol}")
 
     # ---------- connection ----------
@@ -64,6 +64,8 @@ class Market:
         if not mt5.initialize(**kw):
             return self._fallback(f"mt5.initialize failed: {mt5.last_error()}")
         if not mt5.symbol_select(self.symbol, True):
+            self.symbol = self.symbol.upper()
+        if not mt5.symbol_select(self.symbol, True):
             return self._fallback(f"Symbol {self.symbol} not available at this broker")
         self.connected = True
         self.server_offset = self._detect_server_offset()
@@ -73,10 +75,9 @@ class Market:
 
     def _detect_server_offset(self) -> pd.Timedelta:
         """Broker SERVER time -> UTC (see agents/server_time.py for the method order)."""
-        from .server_time import infer_offset
-        t = mt5.symbol_info_tick(self.symbol)
-        sec, method = infer_offset(t.time if t else None, mt5.account_info().server,
-                                   self.mcfg.get("server_utc_offset_hours"))
+        from .server_time import detect_offset
+        sec, method = detect_offset(lambda: mt5.symbol_info_tick(self.symbol), mt5.account_info().server,
+                                    self.mcfg.get("server_utc_offset_hours"))
         log.info("Broker server time offset: UTC%+.1f h (%s)", sec / 3600, method)
         self.offset_method = method
         return pd.Timedelta(seconds=sec)

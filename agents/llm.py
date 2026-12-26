@@ -90,4 +90,7 @@ def _parse_json(text: str) -> dict | None:
     m = re.search(r"\{.*\}", text, flags=re.S)
     if not m:
         return None
-    return json.loads(m.group(0))
+
+    def refuse(name):       # Python accepts NaN and Infinity, JSON does not
+        raise ValueError(f"{name} is not a valid number")
+    return json.loads(m.group(0), parse_constant=refuse)
