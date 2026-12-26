@@ -35,14 +35,24 @@ class LLM:
         self.temp = float(c.get("temperature", 0.2))
         self.enabled = self.provider != "none"
 
+    def _call(self, system, user, max_tokens) -> str:
+        return (self._anthropic if self.provider == "anthropic" else self._openai_compat)(system, user, max_tokens)
+
+    def ask_text(self, system: str, user: str, max_tokens: int = 4000) -> str | None:
+        if not self.enabled:
+            return None
+        try:
+            return re.sub(r"<think>.*?</think>", "", self._call(system, user, max_tokens), flags=re.S).strip()
+        except Exception as e:
+            log.warning("LLM call failed (%s): %s", self.provider, e)
+            return None
+
     def ask_json(self, system: str, user: str, max_tokens: int = 800) -> dict | None:
         if not self.enabled:
             return None
         system += "\nRespond with ONE valid JSON object only. No markdown, no extra text."
         try:
-            text = self._anthropic(system, user, max_tokens) if self.provider == "anthropic" \
-                else self._openai_compat(system, user, max_tokens)
-            return _parse_json(text)
+            return _parse_json(self._call(system, user, max_tokens))
         except Exception as e:
             log.warning("LLM call failed (%s): %s -> using rule-based fallback", self.provider, e)
             return None

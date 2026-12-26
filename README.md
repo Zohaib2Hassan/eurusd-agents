@@ -8,14 +8,17 @@ One lead agent (orchestrator) controls a small team of agents that look at **EUR
    ┌─────────────┼──────────────┬──────────────┐                       │
 Technical     Quant (your     News agent    →  Risk agent (hard rules, can veto)
 agent         formulas)       calendar+RSS     → Execution agent (only one touching MT5 orders)
-H4 + H1       5 rule votes    blackout
+D1+H4+H1      5 rule votes    blackout
+
+Macro agent (rates, inflation, risk) → Orchestrator: a brake only, it can weaken or stop a trade
 ```
 
 | Agent | File | What it does |
 |---|---|---|
-| Technical | `agents/technical_agent.py` | Reads EURUSD H4 (trend) + H1 (entry): EMA 20/50/200, RSI, MACD, ATR, Bollinger, ADX |
+| Technical | `ta/agent.py` | Reads EURUSD D1, H4 and H1. See `docs/TA_AGENT_DESIGN.md` |
 | Quant | `agents/quant_agent.py` | Your formulas as code rules that vote +1 / -1 / 0. **Add your own rules here.** |
 | News | `agents/news_agent.py` | EUR+USD economic calendar, high-impact **blackout** window, forex headlines |
+| Macro | `macro/agent.py` | Official data (FRED, ECB, World Bank, IMF, BIS). Can only weaken or stop a trade. See `docs/MACRO_AGENT.md` |
 | Orchestrator | `agents/orchestrator.py` | Weighted decision; AI can only confirm or downgrade to HOLD, never flip direction |
 | Risk | `agents/risk_agent.py` | Lot size from ATR stop, max daily loss, max positions, spread limit, news veto |
 | Execution | `agents/execution.py` | Sends orders - only in `demo`/`live` mode, with your approval |
@@ -52,6 +55,15 @@ In `config.yaml` → `llm.provider`:
 - `openai` + `OPENAI_API_KEY` in `.env`
 - `ollama` or `lemonade` - free local models (base_url defaults to localhost)
 - `none` - rule-based only (default, free, offline)
+
+## Macroeconomics agent
+```
+python macro_cli.py brief                    EUR/USD macro view and key figures, with sources
+python macro_cli.py compare PK IN BD LK ID   countries side by side
+python macro_cli.py dashboard                writes reports/macro_dashboard.html
+python macro_cli.py serve                    live dashboard + OpenBB Workspace backend
+python macro_cli.py --help                   everything else
+```
 
 ## Logs
 - `logs/decisions.jsonl` - every cycle: reports, decision, risk result, order result

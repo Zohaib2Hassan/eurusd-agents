@@ -83,3 +83,10 @@ ta:
   bars: 600
   display_timezone: Asia/Karachi
   audit_dir: logs/ta
+
+# --- Macroeconomics agent (macro/) ----------------------------
+# A brake only: it can lower confidence or force HOLD, never create or strengthen a trade.
+# No effect when its data is missing or out of date.
+macro:
+  enabled: true
+  veto_strength: 0.30           # 0..0.6; lower = macro blocks trades more easily

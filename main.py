@@ -25,6 +25,7 @@ from agents.news_agent import NewsAgent
 from agents.orchestrator import Orchestrator
 from agents.quant_agent import QuantAgent
 from agents.risk_agent import RiskAgent
+from macro.agent import MacroAgent
 from ta.agent import TAAgent
 
 ROOT = Path(__file__).parent
@@ -44,10 +45,14 @@ def cycle(cfg, market, llm, interactive=True) -> dict:
     news = NewsAgent(cfg, market, llm)
     tech = TAAgent(cfg, market, llm, events_provider=news.calendar_strict)   # multi-timeframe TA agent
     quant = QuantAgent(cfg, market)
-    with ThreadPoolExecutor(max_workers=1) as pool:   # news (network + AI) runs in parallel
+    macro = MacroAgent(cfg) if cfg.get("macro", {}).get("enabled", True) else None
+    with ThreadPoolExecutor(max_workers=2) as pool:   # network work (news + AI, macro data) runs in parallel
         news_future = pool.submit(news.run)
+        macro_future = pool.submit(macro.run) if macro else None
         reports = {"technical": tech.run(), "quant": quant.run()}  # MT5 calls stay on one thread
         reports["news"] = news_future.result()
+        if macro_future:
+            reports["macro"] = macro_future.result()
 
     decision = Orchestrator(cfg, llm).decide(reports)
     risk_agent = RiskAgent(cfg, market)
