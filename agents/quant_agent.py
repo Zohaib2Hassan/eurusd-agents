@@ -1,4 +1,4 @@
-"""Quant agent: YOUR formulas. Pure code, no AI.
+"""Quant agent: YOUR formulas. Pure code, no AI. Rules see completed candles only.
 
 Each rule returns +1 (buy), -1 (sell) or 0 (no opinion).
 Add your own rule: write a function rule_xxx(df, q) and add it to RULES.
@@ -6,6 +6,8 @@ Add your own rule: write a function rule_xxx(df, q) and add it to RULES.
 from __future__ import annotations
 
 import pandas as pd
+
+from ta.validate import validate
 
 from . import indicators as ind
 
@@ -69,7 +71,9 @@ class QuantAgent:
 
     def run(self) -> dict:
         q = self.cfg.get("quant", {})
-        df = ind.add_all(self.market.rates(self.cfg["timeframes"]["entry"], self.cfg.get("bars", 500)), q)
+        tf = self.cfg["timeframes"]["entry"]
+        bars, *_ = validate(self.market.rates(tf, self.cfg.get("bars", 500)), tf)   # drops the live candle
+        df = ind.add_all(bars, q)
         votes = {r.__name__.replace("rule_", ""): r(df, q) for r in RULES}
         active = [v for v in votes.values() if v != 0]
         bias = sum(active) / len(RULES)

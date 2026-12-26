@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
@@ -31,30 +32,17 @@ class NewsAgent:
         self.ncfg = cfg.get("news", {})
 
     def calendar_strict(self) -> list[dict]:
-        """Like calendar() but raises on failure, so callers can say 'events NOT checked'."""
+        """EUR/USD events this week. Raises on failure, so callers can say 'events NOT checked'."""
         r = requests.get(self.ncfg["calendar_url"], headers=UA, timeout=20)
         r.raise_for_status()
+        feed = r.json()
+        if not isinstance(feed, list) or not feed:   # a real week always has events
+            raise ValueError("calendar feed is empty or malformed")
         cur = set(self.ncfg.get("currencies", ["EUR", "USD"]))
         return [{"time": datetime.fromisoformat(e["date"]).astimezone(timezone.utc), "currency": e["country"],
                  "title": e["title"], "impact": e["impact"], "forecast": e.get("forecast", ""),
                  "previous": e.get("previous", "")}
-                for e in r.json() if e.get("country") in cur and e.get("impact") in ("High", "Medium")]
-
-    def calendar(self) -> list[dict]:
-        try:
-            r = requests.get(self.ncfg["calendar_url"], headers=UA, timeout=20)
-            r.raise_for_status()
-            cur = set(self.ncfg.get("currencies", ["EUR", "USD"]))
-            out = []
-            for e in r.json():
-                if e.get("country") in cur and e.get("impact") in ("High", "Medium"):
-                    out.append({"time": datetime.fromisoformat(e["date"]).astimezone(timezone.utc),
-                                "currency": e["country"], "title": e["title"], "impact": e["impact"],
-                                "forecast": e.get("forecast", ""), "previous": e.get("previous", "")})
-            return out
-        except Exception as ex:
-            log.warning("Calendar unavailable: %s", ex)
-            return []
+                for e in feed if e.get("country") in cur and e.get("impact") in ("High", "Medium")]
 
     def headlines(self) -> list[str]:
         items = []
@@ -78,11 +66,15 @@ class NewsAgent:
     def run(self) -> dict:
         if not self.ncfg.get("enabled", True):
             return {"agent": self.name, "bias": 0, "confidence": 0, "summary": "news disabled",
-                    "details": {"blackout": False}}
+                    "details": {"calendar_ok": None, "blackout": False, "blackout_windows": []}}
         now = datetime.now(timezone.utc)
         before = timedelta(minutes=self.ncfg.get("blackout_minutes_before", 30))
         after = timedelta(minutes=self.ncfg.get("blackout_minutes_after", 30))
-        events = self.calendar()
+        try:
+            events, calendar_ok = self.calendar_strict(), True
+        except Exception as ex:
+            log.warning("Calendar unavailable, new trades will be vetoed: %s", ex)
+            events, calendar_ok = [], False
         high = [e for e in events if e["impact"] == "High"]
         blocking = [e for e in high if e["time"] - before <= now <= e["time"] + after]
         upcoming = sorted([e for e in events if now <= e["time"] <= now + timedelta(hours=24)], key=lambda e: e["time"])
@@ -104,17 +96,24 @@ class NewsAgent:
             '\n\nReturn JSON: {"bias": number -1..1, "confidence": number 0..1, "summary": "max 3 sentences", '
             '"key_risks": ["..."]}') if self.llm else None
         report = {"agent": self.name, "bias": round(bias, 3), "confidence": round(conf, 2), "summary": summary,
-                  "details": {"blackout": bool(blocking),
+                  "details": {"calendar_ok": calendar_ok, "blackout": bool(blocking),
+                              # the risk agent checks these against the clock, also after a slow approval
+                              "blackout_windows": [{"start": e["time"] - before, "end": e["time"] + after,
+                                                    "label": f"{e['currency']} {e['title']} @ {e['time']:%H:%M} UTC"}
+                                                   for e in high],
                               "blocking_events": [f"{e['currency']} {e['title']} @ {e['time']:%H:%M} UTC" for e in blocking],
                               "upcoming": ev_txt, "headlines": heads[:10]}}
         if ai and "bias" in ai:
             try:
-                report["bias"] = round(max(-1, min(1, float(ai["bias"]))), 3)
-                report["confidence"] = round(max(0, min(1, float(ai.get("confidence", 0.4)))), 2)
-            except Exception:
+                b, c = float(ai["bias"]), float(ai.get("confidence", 0.4))
+                if math.isfinite(b) and math.isfinite(c):
+                    report["bias"], report["confidence"] = round(max(-1, min(1, b)), 3), round(max(0, min(1, c)), 2)
+            except (TypeError, ValueError):
                 pass
-            report["summary"] = ai.get("summary", summary)
+            report["summary"] = str(ai.get("summary") or summary)
             report["ai"] = ai
+        if not calendar_ok:
+            report["summary"] = "CALENDAR UNAVAILABLE - events not checked. " + report["summary"]
         if blocking:
             report["summary"] = "BLACKOUT: " + "; ".join(report["details"]["blocking_events"]) + ". " + report["summary"]
         return report

@@ -203,7 +203,7 @@ class TAAgent:
         wsum = sum(TF_WEIGHTS.get(tf, 0.2) for tf in ok)
         composite = sum(TF_WEIGHTS.get(tf, 0.2) * r["score"] for tf, r in ok.items()) / wsum
         signs = [np.sign(r["score"]) if abs(r["score"]) > 0.1 else 0 for r in ok.values()]
-        agreement = abs(sum(signs)) / len(signs)
+        agreement = abs(sum(signs)) / max(len(self.tfs), len(signs))   # a missing timeframe cannot agree
         quality = min(r["quality"] for r in ok.values())
         # capped at 0.85: a descriptive composite never justifies full certainty
         confidence = round(min(0.85, (0.25 + 0.6 * agreement + 0.15 * min(abs(composite) / 0.5, 1)) * quality), 2)
@@ -217,7 +217,9 @@ class TAAgent:
         events = self._events(now)
 
         uncertainty = []
-        if agreement < 1:
+        if failures:
+            uncertainty.append("some timeframes are missing - lower conviction")
+        if agreement < len(ok) / max(len(self.tfs), len(signs)):
             uncertainty.append("timeframes disagree - lower conviction")
         if any(r["indicators"]["adx14"] and r["indicators"]["adx14"] < 20 for r in ok.values()):
             uncertainty.append("ADX < 20 on at least one timeframe: trend signals are less reliable in ranges")
@@ -244,7 +246,7 @@ class TAAgent:
                         "data_quality": quality, "confidence": confidence,
                         "lean": "bullish" if composite > 0.2 else "bearish" if composite < -0.2 else "neutral",
                         "execution_timeframe": exec_tf,
-                        "pivots_daily": self._daily_pivots()},
+                        "pivots_daily": self._daily_pivots(now)},
             "scenarios": scen, "events": events, "uncertainty": uncertainty,
             "facts_vs_interpretation": {
                 "facts": "indicator values, zones, pivots, timestamps (deterministic, reproducible)",
@@ -287,12 +289,13 @@ class TAAgent:
             s["aligned_with_composite"] = s["name"] == primary
         return out
 
-    def _daily_pivots(self):
+    def _daily_pivots(self, now):
         try:
             d = self.market.rates("D1", 3)
-            prev = d.iloc[-2]  # last COMPLETED day
+            done = d[d.index + pd.Timedelta(days=1) <= pd.Timestamp(now)]
+            prev = done.iloc[-1]  # last COMPLETED day; at the weekend that is the newest bar
             pv = calc.pivots(prev.high, prev.low, prev.close)
-            return {"from_day_utc": str(d.index[-2].date()),
+            return {"from_day_utc": str(done.index[-1].date()),
                     **{k: {kk: _r(vv) for kk, vv in v.items()} for k, v in pv.items() if k in ("floor", "camarilla")}}
         except Exception as e:
             return {"error": str(e)}
@@ -343,7 +346,9 @@ class TAAgent:
                     "summary": "TA failed: " + "; ".join(a["failures"]), "details": {}}
         s = a["summary"]
         entry_tf = self.cfg.get("timeframes", {}).get("entry", "H1")
-        tf_e = a["timeframes"].get(entry_tf) or a["timeframes"][s["execution_timeframe"]]
+        tf_e = a["timeframes"].get(entry_tf, {})
+        if "indicators" not in tf_e:                    # missing or too little history
+            tf_e = a["timeframes"][s["execution_timeframe"]]
         parts = [f"{tf}:{r['structure']['state']}({r['score']:+.2f})" for tf, r in a["timeframes"].items() if "score" in r]
         return {"agent": self.name, "bias": s["composite_score"], "confidence": s["confidence"],
                 "summary": f"{s['lean'].upper()} | " + " ".join(parts),

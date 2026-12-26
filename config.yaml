@@ -36,7 +36,7 @@ llm:
   provider: none
   model: ""               # e.g. claude-sonnet-4-5, gpt-5-mini, llama3.1 (empty = provider default)
   base_url: ""            # for ollama/lemonade, e.g. http://localhost:11434/v1
-  temperature: 0.2
+  temperature: 0.2        # local models only (ollama, lemonade); Claude and GPT-5 do not accept it
 
 # --- News agent ------------------------------------------------
 news:
@@ -55,7 +55,7 @@ news:
 # --- Risk rules (enforced in code, AI cannot override) --------
 risk:
   risk_per_trade_pct: 0.5       # % of balance risked per trade
-  max_daily_loss_pct: 2.0       # stop trading for the day after this loss
+  max_daily_loss_pct: 2.0       # stop trading for the day (UTC) after this loss, open losses included
   max_open_positions: 1
   max_spread_points: 20         # 20 points = 2.0 pips on 5-digit brokers
   atr_sl_multiplier: 1.5        # stop loss = ATR * this
@@ -64,6 +64,8 @@ risk:
   min_lot: 0.01
   max_risk_pct_min_lot: 2.0     # small accounts: allow 0.01 lot if its risk is <= this % of balance
   max_lot: 1.0
+  approval_timeout_seconds: 300   # an order you approve later than this is blocked
+  max_approval_drift_points: 20   # blocked if price moved more than this while you decided
 
 # --- Your formulas (quant agent) -------------------------------
 # Each rule votes +1 (buy), -1 (sell) or 0. Edit or add rules in agents/quant_agent.py
@@ -81,3 +83,10 @@ ta:
   bars: 600
   display_timezone: Asia/Karachi
   audit_dir: logs/ta
+
+# --- Macroeconomics agent (macro/) ----------------------------
+# A brake only: it can lower confidence or force HOLD, never create or strengthen a trade.
+# No effect when its data is missing or out of date.
+macro:
+  enabled: true
+  veto_strength: 0.30           # 0..0.6; lower = macro blocks trades more easily

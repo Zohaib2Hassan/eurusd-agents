@@ -8,14 +8,17 @@ One lead agent (orchestrator) controls a small team of agents that look at **EUR
    ┌─────────────┼──────────────┬──────────────┐                       │
 Technical     Quant (your     News agent    →  Risk agent (hard rules, can veto)
 agent         formulas)       calendar+RSS     → Execution agent (only one touching MT5 orders)
-H4 + H1       5 rule votes    blackout
+D1+H4+H1      5 rule votes    blackout
+
+Macro agent (rates, inflation, risk) → Orchestrator: a brake only, it can weaken or stop a trade
 ```
 
 | Agent | File | What it does |
 |---|---|---|
-| Technical | `agents/technical_agent.py` | Reads EURUSD H4 (trend) + H1 (entry): EMA 20/50/200, RSI, MACD, ATR, Bollinger, ADX |
+| Technical | `ta/agent.py` | Reads EURUSD D1, H4 and H1. See `docs/TA_AGENT_DESIGN.md` |
 | Quant | `agents/quant_agent.py` | Your formulas as code rules that vote +1 / -1 / 0. **Add your own rules here.** |
 | News | `agents/news_agent.py` | EUR+USD economic calendar, high-impact **blackout** window, forex headlines |
+| Macro | `macro/agent.py` | Official data (FRED, ECB, World Bank, IMF, BIS). Can only weaken or stop a trade. See `docs/MACRO_AGENT.md` |
 | Orchestrator | `agents/orchestrator.py` | Weighted decision; AI can only confirm or downgrade to HOLD, never flip direction |
 | Risk | `agents/risk_agent.py` | Lot size from ATR stop, max daily loss, max positions, spread limit, news veto |
 | Execution | `agents/execution.py` | Sends orders - only in `demo`/`live` mode, with your approval |
@@ -26,7 +29,11 @@ H4 + H1       5 rule votes    blackout
 - `mode: dry_run` - analyses and logs, never sends orders
 - `mode: demo` - sends orders only if the MT5 account is a **DEMO** account
 - `mode: live` - needs `allow_live: true` too. Don't, until it has proven itself on demo for weeks.
-- `require_approval: true` - you must type `y` for every order
+- `require_approval: true` - you must type `y` for every order. All risk checks run again after `y`; the order is
+  blocked if you took over 5 minutes, price moved more than 2 pips, or any check now fails
+- If a check cannot be done (calendar down, MT5 error), the trade is vetoed. With `news.enabled: false` there is no blackout.
+- The daily loss limit counts closed and open EURUSD losses since 00:00 UTC
+- Test the safety rules (no MT5 needed): `python tests\test_safety.py`
 - Indicators are calculated in Python, not by the AI.
 
 ## Setup (Windows)
@@ -49,6 +56,15 @@ In `config.yaml` → `llm.provider`:
 - `ollama` or `lemonade` - free local models (base_url defaults to localhost)
 - `none` - rule-based only (default, free, offline)
 
+## Macroeconomics agent
+```
+python macro_cli.py brief                    EUR/USD macro view and key figures, with sources
+python macro_cli.py compare PK IN BD LK ID   countries side by side
+python macro_cli.py dashboard                writes reports/macro_dashboard.html
+python macro_cli.py serve                    live dashboard + OpenBB Workspace backend
+python macro_cli.py --help                   everything else
+```
+
 ## Logs
 - `logs/decisions.jsonl` - every cycle: reports, decision, risk result, order result
 - `logs/run.log` - runtime log
@@ -65,7 +81,7 @@ It is also the "technical" analyst inside `main.py`.
 .venv\Scripts\python.exe ta_cli.py           # deep report (also saved to logs\ta\latest_report.md)
 .venv\Scripts\python.exe ta_cli.py --brief   # short read
 .venv\Scripts\python.exe ta_cli.py --json    # structured JSON
-.venv\Scripts\python.exe tests\test_ta.py    # 19 golden / cross-check / safety tests
+.venv\Scripts\python.exe tests\test_ta.py    # 23 golden / cross-check / safety tests
 ```
 Design: `docs/TA_AGENT_DESIGN.md` · Schemas: `docs/ta_schemas.json`
 

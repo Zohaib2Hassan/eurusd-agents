@@ -194,6 +194,63 @@ def test_correlation_aligns_daily_bars_with_different_open_hours():
     assert "error" in corr.correlation({"FX": fx, "GOLD": gold}, daily=False)  # exact stamps never match
 
 
+# ---------------------------------------------------------------- regressions
+class _Source:
+    name, calendar = "fake", "fx"
+
+    def fetch(self, symbol, timeframe, bars):
+        if symbol == "BAD":
+            raise ValueError("BAD not offered by broker")
+        r = np.random.default_rng(len(symbol)).normal(0, 0.005, 400)
+        c = 100 * np.exp(np.cumsum(r))
+        i = pd.bdate_range(end=pd.Timestamp.now(tz="UTC").normalize() - pd.Timedelta(days=1), periods=400)
+        return pd.DataFrame({"open": c, "high": c, "low": c, "close": c, "volume": 1.0}, index=i), {
+            "source": "fake", "symbol": symbol, "timeframe": timeframe, "calendar": "fx", "retrieved_at_utc": "t"}
+
+
+def test_bad_symbol_is_reported_and_others_continue():
+    from quantx.agents import reporting
+    from quantx.agents.core import Supervisor
+    db = Store(":memory:")
+    s = Supervisor(_Source(), db)
+    one, two = s.analyze("BAD"), s.compare(["BAD", "GOOD", "FINE1"])
+    db.close()
+    assert one["status"] == "failed" and "not offered" in one["errors"][0] and "FAILED" in reporting.single(one)
+    assert set(two["summary"]) == {"GOOD", "FINE1"} and "not offered" in reporting.compare(two)
+
+
+def test_unfinished_week_is_dropped():
+    from ta.validate import validate
+    now = pd.Timestamp("2026-12-09 12:00", tz="UTC")
+    i = pd.date_range(end="2026-12-06 22:00", periods=120, freq="7D", tz="UTC")
+    for cal in ("fx", "24x7"):
+        df, warns, q, _ = validate(pd.DataFrame({k: 1.1 for k in ("open", "high", "low", "close")}, index=i), "W1", now, cal)
+        assert df.index[-1] == i[-2] and q == 1.0 and not warns, (cal, warns)
+
+
+def test_old_holiday_tick_is_not_a_live_tick():
+    import tempfile
+    from datetime import datetime, timezone
+    from types import SimpleNamespace as NS
+    import agents.server_time as st
+    real, U = st.CACHE, timezone.utc
+    with tempfile.TemporaryDirectory() as tmp:
+        st.CACHE = Path(tmp) / "o.json"
+        try:
+            st._write_cache("B", 7200)
+            old = int(datetime(2026, 12, 24, 21, 0, tzinfo=U).timestamp())     # last tick, server clock UTC+2
+            now = datetime(2026, 12, 25, 1, 2, tzinfo=U)
+            assert st.infer_offset(old, "B", now=now, live=False)[0] == 7200
+            assert st._read_cache("B")["offset_seconds"] == 7200
+        finally:
+            st.CACHE = real
+    assert not st.ticks_arriving(lambda: NS(time=5, time_msc=5000), seconds=0.05, pause=0.001)
+    late = iter([None] + [NS(time=5, time_msc=5000)] * 10 ** 6)               # terminal still loading its last tick
+    assert not st.ticks_arriving(lambda: next(late), seconds=0.05, pause=0.001)
+    n = iter(range(1, 10 ** 6))
+    assert st.ticks_arriving(lambda: NS(time=5, time_msc=next(n)), seconds=5, pause=0.001)
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):
