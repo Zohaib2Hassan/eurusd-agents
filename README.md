@@ -118,3 +118,16 @@ python micro_cli.py liquidity BTCUSDT --source binance     # + Amihud illiquidit
 python tests\test_microecon.py
 ```
 Design: `docs/MICROECON_AGENT.md`
+
+## Risk management agent and laboratory
+
+`risk_lab.py` checks a planned trade against fixed risk limits and answers ALLOW, REDUCE or BLOCK with reasons.
+It is rule-based, works on its own and never sends an order. It is **not** connected to `main.py`.
+
+```bash
+python risk_lab.py check --market fx --entry 1.0693 --stop 1.0643 --target 1.0793 --cost 10
+python risk_lab.py test
+python risk_lab.py lab          # all experiments, real prices from FRED (add --sim to run offline)
+```
+
+Charts need `matplotlib` (optional).
