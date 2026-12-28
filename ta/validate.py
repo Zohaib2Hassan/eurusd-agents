@@ -5,18 +5,33 @@ FX convention: market closed roughly Fri 22:00 UTC -> Sun 21:00 UTC; gaps over t
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 
-TF_MIN = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 60, "H4": 240, "D1": 1440}
+TF_MIN = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 60, "H4": 240, "D1": 1440, "W1": 10080}
+NY = ZoneInfo("America/New_York")
 
 
 def _weekend_gap(t0: pd.Timestamp, t1: pd.Timestamp) -> bool:
     """True if the interval (t0, t1) spans the FX weekend close."""
     days = pd.date_range(t0.normalize(), t1.normalize(), freq="D")
     return any(d.weekday() == 5 for d in days)  # interval contains a Saturday
+
+
+def _weekend_closed(t0: pd.Timestamp, t1: pd.Timestamp) -> pd.Timedelta:
+    """Time between t0 and t1 when FX was closed for the weekend (Fri 17:00 to Sun 17:00 New York)."""
+    total, day = pd.Timedelta(0), t0.date() - timedelta(days=3)
+    while day <= t1.date():
+        if day.weekday() == 4:
+            sun = day + timedelta(days=2)
+            shut = pd.Timestamp(datetime(day.year, day.month, day.day, 17, tzinfo=NY))
+            reopen = pd.Timestamp(datetime(sun.year, sun.month, sun.day, 17, tzinfo=NY))
+            total += max(pd.Timedelta(0), min(t1, reopen) - max(t0, shut))
+        day += timedelta(days=1)
+    return total
 
 
 def market_open(now: datetime) -> bool:
@@ -82,10 +97,12 @@ def validate(df: pd.DataFrame, timeframe: str, now: datetime | None = None,
 
     # staleness
     if len(df):
-        age = pd.Timestamp(now) - (df.index[-1] + tf)
+        end = df.index[-1] + tf
+        age = pd.Timestamp(now) - end
+        trading_age = age if calendar == "24x7" else age - _weekend_closed(end, pd.Timestamp(now))
         meta["last_completed_bar"] = str(df.index[-1])
         meta["age_minutes"] = round(age.total_seconds() / 60, 1)
-        if (calendar == "24x7" or market_open(now)) and age > tf * 2 + pd.Timedelta(minutes=5):
+        if (calendar == "24x7" or market_open(now)) and trading_age > tf * 2 + pd.Timedelta(minutes=5):
             warn.append(f"stale data: last completed bar is {age} old while market is open")
             score -= 0.3
 

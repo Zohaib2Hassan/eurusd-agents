@@ -88,7 +88,7 @@ shown in the report. LLM failure → narrative omitted, numbers unaffected. API 
 - Symbol lock blocks other instruments; no order functions in `ta/`.
 - No secrets in logs (audit files contain market data + results only).
 
-## 6. Tests (`tests/test_ta.py`, 19 tests)
+## 6. Tests (`tests/test_ta.py`, 23 tests)
 Hand-computed golden values (SMA, EMA, Wilder, WMA, RSI, TR/ATR, Bollinger, pivots, Stochastic, Williams %R);
 independent loop implementations cross-checking EMA/RSI/ATR; no-look-ahead test over 13 indicators;
 swing confirmation timing; zone width cap; validation (forming bar, duplicates, weekend vs weekday gaps,

@@ -5,6 +5,7 @@ Golden values below were computed by hand (shown in comments) - not by the code 
 """
 import math
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -219,6 +220,65 @@ def test_symbol_lock():
         assert False, "symbol lock failed"
     except SymbolLockError:
         pass
+
+
+# ------------------------------------------------------------------ regressions
+def _agent(missing=(), short=()):
+    from agents.market_data import Market
+    from ta.agent import TAAgent
+
+    class M(Market):
+        def rates(self, tf, bars, symbol=None):
+            if tf in missing:
+                raise RuntimeError("no rates")
+            df = super().rates(tf, bars, symbol)
+            return df.iloc[-150:] if tf in short else df
+    m = M({"symbol": "EURUSD"})
+    m.mock = True
+    return TAAgent({"ta": {"audit_dir": tempfile.mkdtemp()}}, m)
+
+
+def test_missing_timeframe_never_raises_agreement():
+    s = _agent(missing=("D1", "H1")).run()["details"]["analysis"]["summary"]
+    assert abs(s["agreement"] - 1 / 3) < 0.01 and s["confidence"] <= 0.6, s
+
+
+def test_short_entry_history_uses_another_timeframe():
+    r = _agent(short=("H1",)).run()
+    a = r["details"]["analysis"]
+    assert r["details"]["atr_entry"] == a["timeframes"]["H4"]["indicators"]["atr14"] and a["status"] == "partial"
+
+
+def _week_bars(tf, now, close_h):
+    """Bars that stop at the weekly close and start again two days later at the same hour (UTC)."""
+    idx = pd.date_range(pd.Timestamp("2026-01-04", tz="UTC"), now, freq="1h")
+    idx = idx[[not (t.weekday() == 5 or (t.weekday() == 4 and t.hour >= close_h) or (t.weekday() == 6 and t.hour < close_h)) for t in idx]]
+    step = {"H1": 1, "H4": 4, "D1": 24}[tf]
+    idx = idx[(idx.hour - close_h) % step == 0]
+    return pd.DataFrame({"open": 1.1, "high": 1.1, "low": 1.1, "close": 1.1}, index=idx)
+
+
+def test_weekend_does_not_make_data_stale():
+    stale = lambda tf, bars_to, now, h: any("stale" in w for w in validate(_week_bars(tf, bars_to, h), tf, now)[1])
+    # winter (New York close = 22:00 UTC) and summer (21:00 UTC): Sunday reopening, Monday, midweek
+    for h, days in ((22, ("2026-12-06 22:30", "2026-12-07 12:00", "2026-12-07 21:59", "2026-12-09 12:00")),
+                    (21, ("2026-07-05 21:30", "2026-07-06 12:00", "2026-07-06 20:59", "2026-07-08 12:00"))):
+        for now in (pd.Timestamp(d, tz="UTC") for d in days):
+            for tf in ("H1", "H4", "D1"):
+                assert not stale(tf, now, now, h), (tf, now)
+    # a feed that really stopped is still reported, also across a weekend
+    assert stale("H1", pd.Timestamp("2026-12-04 15:00", tz="UTC"), pd.Timestamp("2026-12-07 12:00", tz="UTC"), 22)
+    assert stale("D1", pd.Timestamp("2026-12-02 15:00", tz="UTC"), pd.Timestamp("2026-12-07 12:00", tz="UTC"), 22)
+
+
+def test_pivots_use_the_last_finished_day():
+    a = _agent()
+    d = pd.DataFrame({k: [1.0, 2.0, 3.0] for k in ("open", "high", "low", "close")},
+                     index=pd.DatetimeIndex(["2026-12-01 22:00", "2026-12-02 22:00", "2026-12-03 22:00"], tz="UTC"))
+    a.market.rates = lambda *_: d
+    day = lambda now: a._daily_pivots(pd.Timestamp(now, tz="UTC"))["from_day_utc"]
+    assert day("2026-12-05 10:00") == "2026-12-03"      # Saturday: Friday's session is finished
+    assert day("2026-12-04 10:00") == "2026-12-02"      # Friday morning: it is not
 
 
 if __name__ == "__main__":

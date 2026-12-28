@@ -5,8 +5,8 @@ while the market is trading - on weekends the last tick is from Friday's close a
 
 Order of methods:
  1. config override (mt5.server_utc_offset_hours)
- 2. market open and tick fresh -> live detection; result cached to data/server_offset.json
- 3. market closed -> cached value from an earlier live detection
+ 2. market open and new ticks arriving -> live detection; result cached to data/server_offset.json
+ 3. market closed (weekend, holiday) -> cached value from an earlier live detection
  4. no cache -> infer from Friday's FX close (17:00 America/New_York) vs the last tick time
  5. otherwise 0 with a warning
 Any result outside [-12h, +14h] is rejected.
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -52,12 +53,35 @@ def _write_cache(server: str, sec: float):
         log.debug("cache write failed: %s", e)
 
 
-def infer_offset(tick_time_server: int | None, server: str, override=None, now: datetime | None = None) -> tuple[float, str]:
-    """Returns (offset_seconds, method)."""
+def ticks_arriving(read_tick, seconds: float = 20, pause: float = 0.2) -> bool:
+    """True once the price has updated twice. On a holiday the last tick is old, but it can look like a fresh
+    one from another time zone. Twice, because a terminal that just started may still load its last tick."""
+    stamp = lambda t: (getattr(t, "time_msc", 0) or t.time) if t else 0
+    last, updates, end = stamp(read_tick()), 0, time.monotonic() + seconds
+    while time.monotonic() < end:
+        time.sleep(pause)
+        new = stamp(read_tick())
+        if new != last:
+            last, updates = new, updates + 1
+            if updates == 2:
+                return True
+    return False
+
+
+def detect_offset(read_tick, server: str, override=None) -> tuple[float, str]:
+    """Offset from a terminal. read_tick() returns the newest MT5 tick or None."""
+    live = override in (None, "") and fx_market_open(datetime.now(timezone.utc)) and ticks_arriving(read_tick)
+    t = read_tick()
+    return infer_offset(t.time if t else None, server, override, live=live)
+
+
+def infer_offset(tick_time_server: int | None, server: str, override=None, now: datetime | None = None,
+                 live: bool = True) -> tuple[float, str]:
+    """Returns (offset_seconds, method). live: new ticks are arriving, so the last one is from now."""
     now = now or datetime.now(timezone.utc)
     if override not in (None, ""):
         return float(override) * 3600, "config override"
-    if tick_time_server:
+    if tick_time_server and live:
         diff = tick_time_server - now.timestamp()
         off = round(diff / 1800) * 1800
         if fx_market_open(now) and abs(diff - off) <= 300 and _plausible(off):

@@ -80,11 +80,10 @@ class MT5Source:
         preferably from EURUSD (FX weekly close is well defined), so all symbols share one clock."""
         if self._offset_done:
             return self.offset
-        from agents.server_time import infer_offset
+        from agents.server_time import detect_offset
         ref = "EURUSD" if self.mt5.symbol_info("EURUSD") is not None else symbol
         self.mt5.symbol_select(ref, True)
-        t = self.mt5.symbol_info_tick(ref)
-        sec, self.offset_method = infer_offset(t.time if t else None, self.server, self.override)
+        sec, self.offset_method = detect_offset(lambda: self.mt5.symbol_info_tick(ref), self.server, self.override)
         self.offset_method += f" [ref {ref}]"
         self.offset, self._offset_done = pd.Timedelta(seconds=sec), True
         return self.offset

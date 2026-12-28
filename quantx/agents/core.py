@@ -62,8 +62,7 @@ class DataValidationAgent:
         self.store = store
 
     def run(self, df, meta) -> AgentResult:
-        clean, warns, q, vmeta = validate(df, meta["timeframe"] if meta["timeframe"] != "W1" else "D1",
-                                          calendar=meta.get("calendar", "fx"))
+        clean, warns, q, vmeta = validate(df, meta["timeframe"], calendar=meta.get("calendar", "fx"))
         run_id = self.store.save_bars(clean, meta, q, warns) if len(clean) else None
         ok = q >= self.MIN_QUALITY and len(clean) >= 100
         errs = [] if ok else [f"quality {q} / {len(clean)} bars below minimum (0.5 / 100)"]
@@ -146,7 +145,7 @@ class Supervisor:
         c = self.collect.run(symbol, tf, bars)
         trace.append(c)
         if not c.ok:
-            return None, None, trace
+            return (None, None), trace
         v = self.validate.run(c.payload["df"], c.payload["meta"])
         trace.append(v)
         return (v.payload["df"], {**c.payload["meta"], **v.payload["meta"], "quality": v.payload["quality"],

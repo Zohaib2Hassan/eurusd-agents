@@ -1,7 +1,13 @@
-"""Risk agent: hard rules in code. It can VETO any trade; the AI cannot override it."""
+"""Risk agent: hard rules in code. It can VETO any trade; the AI cannot override it.
+
+If a check cannot be done (calendar down, MT5 error), the trade is vetoed.
+"""
 from __future__ import annotations
 
 import math
+from datetime import datetime, timezone
+
+from .market_data import MarketDataError
 
 
 class RiskAgent:
@@ -17,24 +23,35 @@ class RiskAgent:
         if action == "hold":
             return {"approved": False, "vetoes": ["orchestrator chose HOLD"], "order": None}
 
-        news = reports.get("news", {}).get("details", {})
-        if news.get("blackout"):
-            vetoes.append("news blackout: " + "; ".join(news.get("blocking_events", [])))
+        if self.cfg.get("news", {}).get("enabled", True):
+            news = reports.get("news", {}).get("details", {})
+            if news.get("calendar_ok") is not True:
+                vetoes.append("economic calendar unavailable - cannot check for news blackout")
+            now = datetime.now(timezone.utc)
+            active = [w["label"] for w in news.get("blackout_windows", []) if w["start"] <= now <= w["end"]]
+            if active:
+                vetoes.append("news blackout: " + "; ".join(active))
         if decision.get("confidence", 0) < self.r.get("min_confidence", 0.6):
             vetoes.append(f"confidence {decision.get('confidence', 0):.2f} < {self.r.get('min_confidence', 0.6)}")
 
-        tick = self.market.tick()
+        try:
+            tick = self.market.tick()
+            positions = self.market.positions()
+            acc = self.market.account()
+            closed_pnl = self.market.today_closed_pnl()
+            order = self._size(action, tick, acc, reports)
+        except MarketDataError as e:
+            return {"approved": False, "vetoes": vetoes + [str(e)], "order": None}
+
         if tick["spread_points"] > self.r.get("max_spread_points", 20):
             vetoes.append(f"spread {tick['spread_points']} pts too wide")
-        if len(self.market.positions()) >= self.r.get("max_open_positions", 1):
+        if len(positions) >= self.r.get("max_open_positions", 1):
             vetoes.append("max open positions reached")
-
-        acc = self.market.account()
-        day_pnl = self.market.today_closed_pnl()
+        # open losses count; open profits do not, because they can still disappear
+        open_pnl = sum(p["profit"] + p["swap"] for p in positions)
+        day_pnl = closed_pnl + min(0.0, open_pnl)
         if day_pnl <= -acc["balance"] * self.r.get("max_daily_loss_pct", 2.0) / 100:
             vetoes.append(f"daily loss limit hit ({day_pnl:.2f})")
-
-        order = self._size(action, tick, acc, reports)
         if order is None:
             vetoes.append("could not size position (ATR missing or lot too small)")
         return {"approved": not vetoes, "vetoes": vetoes, "order": order,

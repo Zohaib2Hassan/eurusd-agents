@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Macro desk</title>
+<style>
+:root{color-scheme:light;--page:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--line:rgba(11,11,11,.1);
+--s1:#257de0;--s2:#f47230;--r1:#84b9f3;--r2:#519ced;--r3:#257de0;--r4:#1b64be;--r5:#0e3d7e}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;
+--line:rgba(255,255,255,.1);--s1:#338ced;--s2:#e76624;--r1:#cce3fd;--r2:#9dc8f7;--r3:#6aabf1;--r4:#338ced;--r5:#1b64be}}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1240px;margin:auto;padding:24px 16px 48px}h1{font-size:22px;margin:0}h2{font-size:15px;margin:0}
+.sub{color:var(--ink2);font-size:12.5px;margin:2px 0 0;overflow-wrap:anywhere}.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
+.view{margin:20px 0 12px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:24px}
+.big{font-size:30px;font-weight:600;line-height:1.2;margin:6px 0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:12px;margin-bottom:12px}
+.tile .v{font-size:22px;font-weight:600;margin:4px 0 0}.tile .l{font-size:12.5px;line-height:1.3;min-height:2.6em}
+.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}
+.comp{display:grid;grid-template-columns:110px 1fr 48px;gap:10px;align-items:center;margin:9px 0}.track{position:relative;height:10px}
+.track:before{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;width:1px;background:var(--axis)}
+.track i{position:absolute;height:10px;background:var(--s1)}.num{font-variant-numeric:tabular-nums;text-align:right}
+svg{display:block;width:100%;height:auto;outline-offset:2px}svg text{font-size:11.5px;fill:var(--ink2)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--ink2);margin:10px 0 4px}.legend i{display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:6px}
+.plot{position:relative}.tip{position:absolute;top:0;pointer-events:none;background:var(--card);border:1px solid var(--axis);border-radius:6px;padding:7px 9px;font-size:12px;white-space:nowrap;display:none}
+.tip b{font-variant-numeric:tabular-nums}.tip span{color:var(--ink2)}.tip i{display:inline-block;width:10px;height:2px;vertical-align:middle;margin-right:6px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th{font-weight:500;color:var(--ink2);text-align:right;vertical-align:bottom;padding:6px 10px;border-bottom:1px solid var(--axis)}
+td{text-align:right;padding:6px 10px;border-bottom:1px solid var(--grid);font-variant-numeric:tabular-nums;white-space:nowrap}th:first-child,td:first-child{text-align:left}td small{color:var(--ink2);margin-left:5px}
+.txt td,.txt th{text-align:left;white-space:normal}details{margin-top:8px;font-size:12.5px;color:var(--ink2)}summary{cursor:pointer}details .scroll{max-height:220px;overflow:auto}
+@media(max-width:820px){.view,.charts{grid-template-columns:minmax(0,1fr)}}
+</style></head><body><main>
+<h1>Macro desk</h1><p class="sub" id="time"></p>
+<section class="card view" id="view"></section><section class="tiles" id="tiles"></section>
+<section class="charts" id="charts"></section>
+<section class="card" id="team" style="margin-bottom:12px"></section>
+<section class="card"><h2>Country comparison</h2><p class="sub">Latest published figure, with its period. World Bank, IMF, BIS. A dash means the source has no figure.</p><div class="scroll" id="countries"></div></section>
+<section class="card" id="errors" style="margin-top:12px" hidden></section>
+<p class="sub" style="margin-top:16px">Research and education only, not financial advice.</p>
+</main><script>
+const D=/*DATA*/null,$=i=>document.getElementById(i),NS="http://www.w3.org/2000/svg";
+function el(t,a={},...k){const e=document.createElement(t);for(const x in a)x=="style"?e.style.cssText=a[x]:e.setAttribute(x,a[x]);e.append(...k);return e}
+function sv(t,a,txt){const e=document.createElementNS(NS,t);for(const x in a)e.setAttribute(x,a[x]);if(txt!=null)e.textContent=txt;return e}
+const f=(v,u)=>v.toFixed(2)+(u&&u[0]=="%"?"%":""),C=c=>`var(${c})`;
+$("time").textContent="Data as of "+D.time.replace("T"," ").slice(0,16)+" UTC";
+{const v=D.view,d=v.details,side=!d.available?"Unavailable":v.bias>.05?"Favours the euro":v.bias<-.05?"Favours the dollar":"Neutral";
+const L=el("div",{},el("h2",{},"EUR/USD macro view"),el("p",{class:"big"},side),
+ el("p",{class:"sub"},d.available?`Bias ${v.bias.toFixed(2)} on a scale of -1 to 1, confidence ${v.confidence.toFixed(2)}. Data to ${d.as_of}.`:v.summary),
+ el("p",{class:"sub"},"Used only as a brake: it can weaken or stop a trade, never start one."));
+const R=el("div");if(d.available){R.append(el("p",{class:"sub"},"Dollar on the left, euro on the right"));
+ for(const[k,n]of[["rates","2-year yields"],["policy","Policy rates"],["risk","Market risk"]]){const x=d.components[k],w=Math.abs(x)*50;
+ R.append(el("div",{class:"comp"},el("span",{},n),el("div",{class:"track"},el("i",{style:x<0?`right:50%;width:${w}%;border-radius:4px 0 0 4px`:`left:50%;width:${w}%;border-radius:0 4px 4px 0`})),el("span",{class:"num"},(x>0?"+":"")+x.toFixed(2))))}}
+$("view").append(L,R)}
+for(const t of D.tiles)$("tiles").append(el("div",{class:"card tile"},el("div",{class:"l"},t.name),el("p",{class:"v"},f(t.value,t.unit)),el("p",{class:"sub"},(t.unit.includes("y/y")?"y/y, ":"")+t.period+(t.stale?" (out of date)":""))));
+function chart(c){const W=580,H=250,m={l:40,r:c.id=="scen"?112:14,t:12,b:26},card=el("div",{class:"card"},el("h2",{},c.title),el("p",{class:"sub"},c.note));
+const S=c.series.map(s=>({...s,p:s.points.map(q=>[Date.parse(q[0]),q[1]])})).filter(s=>s.p.length),all=S.flatMap(s=>s.p);
+const x0=Math.min(...all.map(p=>p[0])),x1=Math.max(...all.map(p=>p[0]));let lo=Math.min(...all.map(p=>p[1]),c.ref?c.ref.value:1/0),hi=Math.max(...all.map(p=>p[1]),c.ref?c.ref.value:-1/0);
+const st=[.25,.5,1,2,5,10,20,50].find(s=>(hi-lo)/s<=6)||100;lo=Math.floor(lo/st)*st;hi=Math.ceil(hi/st)*st;if(hi==lo)hi+=st;
+const X=t=>m.l+(t-x0)/(x1-x0)*(W-m.l-m.r),Y=v=>H-m.b-(v-lo)/(hi-lo)*(H-m.t-m.b),g=sv("svg",{viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":c.title,tabindex:0});
+for(let v=lo;v<=hi+1e-9;v+=st){g.append(sv("line",{x1:m.l,x2:W-m.r,y1:Y(v),y2:Y(v),stroke:C(v==0||v==lo?"--axis":"--grid")}),sv("text",{x:m.l-7,y:Y(v)+4,"text-anchor":"end"},(+v.toFixed(2))+"%"))}
+const y0=new Date(x0).getUTCFullYear(),y1=new Date(x1).getUTCFullYear(),ys=Math.ceil((y1-y0)/6)||1;
+for(let y=y0+1;y<=y1;y+=ys){const t=Date.UTC(y,0,1);if(t<=x1)g.append(sv("text",{x:X(t),y:H-7,"text-anchor":"middle"},y))}
+if(c.ref)g.append(sv("line",{x1:m.l,x2:W-m.r,y1:Y(c.ref.value),y2:Y(c.ref.value),stroke:C("--ink2"),"stroke-width":1.5,"stroke-dasharray":"6 4"}),sv("text",{x:m.l+6,y:Y(c.ref.value)+(c.id=="scen"?15:-6)},c.ref.label));
+for(const s of S){g.append(sv("path",{d:s.p.map((p,i)=>(i?"L":"M")+X(p[0]).toFixed(1)+" "+Y(p[1]).toFixed(1)).join(""),fill:"none",stroke:C(s.color),"stroke-width":2,"stroke-linejoin":"round","stroke-linecap":"round"}));
+ if(c.id=="scen"&&s.name!="Actual"){const e=s.p[s.p.length-1];g.append(sv("text",{x:X(e[0])+7,y:Y(e[1])+4},s.name.replace(" a month","/mo")+": "+e[1].toFixed(1)+"%"))}}
+const lg=el("div",{class:"legend"});S.forEach(s=>lg.append(el("span",{},el("i",{style:`background:${C(s.color)}`}),s.name)));card.append(lg);
+const cross=sv("line",{y1:m.t,y2:H-m.b,stroke:C("--axis"),visibility:"hidden"});g.append(cross);const tip=el("div",{class:"tip"}),plot=el("div",{class:"plot"},g,tip);
+const ts=[...new Set(all.map(p=>p[0]))].sort((a,b)=>a-b);let k=ts.length-1;
+function show(i){k=Math.max(0,Math.min(ts.length-1,i));const t=ts[k];cross.setAttribute("x1",X(t));cross.setAttribute("x2",X(t));cross.setAttribute("visibility","visible");
+ tip.replaceChildren(el("span",{},new Date(t).toISOString().slice(0,10)));for(const s of S){const p=s.p.find(p=>p[0]==t);if(p)tip.append(el("div",{},el("i",{style:`background:${C(s.color)}`}),el("b",{},f(p[1],c.unit)),el("span",{}," "+s.name)))}
+ tip.style.display="block";const px=X(t)/W*plot.clientWidth;tip.style.left=(px>plot.clientWidth/2?px-tip.offsetWidth-10:px+10)+"px"}
+function hide(){tip.style.display="none";cross.setAttribute("visibility","hidden")}
+g.onpointermove=e=>{const b=g.getBoundingClientRect(),t=x0+((e.clientX-b.left)/b.width*W-m.l)/(W-m.l-m.r)*(x1-x0);let j=0;ts.forEach((q,i)=>{if(Math.abs(q-t)<Math.abs(ts[j]-t))j=i});show(j)};
+g.onpointerleave=g.onblur=hide;g.onfocus=()=>show(ts.length-1);g.onkeydown=e=>{const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d){show(k+d);e.preventDefault()}};
+card.append(plot);const maps=S.map(s=>new Map(s.p)),tb=el("table",{},el("tr",{},el("th",{},"Date"),...S.map(s=>el("th",{},s.name))));
+ts.slice().reverse().forEach(t=>tb.append(el("tr",{},el("td",{},new Date(t).toISOString().slice(0,10)),...maps.map(q=>el("td",{},q.has(t)?f(q.get(t),c.unit):"-")))));
+card.append(el("details",{},el("summary",{},"Show the numbers"),el("div",{class:"scroll"},tb)));return card}
+D.charts.forEach(c=>$("charts").append(chart(c)));
+{const t=$("team"),d=D.decision;t.append(el("h2",{},"Last decision of the trading team"));
+if(!d)t.append(el("p",{class:"sub"},"None yet. Run python main.py once."));else{t.append(el("p",{class:"sub"},d.time.slice(0,16).replace("T"," ")+" UTC, mode "+d.mode+(d.mock?", MOCK PRICES (MT5 was not connected)":"")),
+ el("p",{class:"big"},d.decision.action.toUpperCase()),el("p",{class:"sub"},d.decision.reason+". Risk check: "+(d.risk.approved?"approved":"vetoed, "+d.risk.vetoes.join("; "))+"."));
+const tb=el("table",{class:"txt"},el("tr",{},...["Agent","Bias","Confidence","Summary"].map(x=>el("th",{},x))));for(const[k,r]of Object.entries(d.reports))tb.append(el("tr",{},el("td",{},k),el("td",{},r.bias.toFixed(2)),el("td",{},r.confidence.toFixed(2)),el("td",{},r.summary)));t.append(el("div",{class:"scroll"},tb))}}
+{const by={};D.countries.forEach(r=>(by[r.country]??={})[r.key]=r);const tb=el("table",{},el("tr",{},el("th",{},"Country"),...D.columns.map(c=>el("th",{},c[1],el("br"),c[2]))));
+for(const c in D.country_names)tb.append(el("tr",{},el("td",{},D.country_names[c]),...D.columns.map(([k])=>{const r=by[c]&&by[c][k];return r?el("td",{},r.value.toFixed(1),el("small",{},r.period)):el("td",{},"-")})));$("countries").append(tb)}
+{const e=Object.entries(D.errors);if(e.length){$("errors").hidden=false;$("errors").append(el("h2",{},"Data that could not be loaded"),...e.map(([k,v])=>el("p",{class:"sub"},k+": "+v)))}}
+</script></body></html>
